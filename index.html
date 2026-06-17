@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>複利計算機 (日本円)</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<header class="border-b border-slate-700 px-6 py-4">
+  <h1 class="text-2xl font-bold text-amber-400">複利計算機 (日本円)</h1>
+  <p class="text-sm text-slate-400">元本・年利・期間・月積立から将来価値を試算。年次推移テーブル・棒グラフ・CSV 出力対応。</p>
+</header>
+
+<div class="mx-4 mt-3 px-4 py-2 bg-rose-950 border-2 border-rose-600 rounded text-rose-100 font-bold text-sm" role="alert">
+  ⚠ 本ツールは金融助言ではありません。実額は金融機関に必ず確認してください。娯楽・概算用途のみ。
+</div>
+
+<main class="px-4 py-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+  <section class="bg-slate-800 p-4 rounded border border-slate-700">
+    <h2 class="text-base font-semibold mb-3 text-amber-300">入力</h2>
+    <div class="space-y-3">
+      <div>
+        <label for="pv" class="block text-xs text-slate-400 mb-1">元本 (円)</label>
+        <input type="number" id="pv" value="1000000" min="0" step="10000" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm" aria-label="元本">
+      </div>
+      <div>
+        <label for="rate" class="block text-xs text-slate-400 mb-1">年利 (%)</label>
+        <input type="number" id="rate" value="5" min="0" max="100" step="0.1" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm" aria-label="年利">
+      </div>
+      <div>
+        <label for="years" class="block text-xs text-slate-400 mb-1">期間 (年・最大 50)</label>
+        <input type="number" id="years" value="20" min="1" max="50" step="1" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm" aria-label="期間">
+      </div>
+      <div>
+        <label for="pmt" class="block text-xs text-slate-400 mb-1">月積立 (円)</label>
+        <input type="number" id="pmt" value="30000" min="0" step="1000" class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-sm" aria-label="月積立">
+      </div>
+      <div class="pt-3 flex flex-wrap gap-2">
+        <button type="button" id="btn-calc" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 rounded text-sm font-bold" aria-label="計算">計算</button>
+        <button type="button" id="btn-save" class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 rounded text-sm" aria-label="履歴保存">保存</button>
+        <button type="button" id="btn-csv" class="px-3 py-1.5 bg-sky-700 hover:bg-sky-600 rounded text-sm" aria-label="CSV エクスポート">CSV</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-slate-800 p-4 rounded border border-slate-700 lg:col-span-2">
+    <h2 class="text-base font-semibold mb-3 text-amber-300">結果サマリ</h2>
+    <div id="summary" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm"></div>
+    <h3 class="text-sm font-semibold mt-4 mb-2 text-slate-300">年次推移グラフ (棒)</h3>
+    <canvas id="chart" width="800" height="220" class="w-full bg-slate-900 rounded border border-slate-700"></canvas>
+  </section>
+</main>
+
+<section class="px-4 py-2">
+  <h2 class="text-base font-semibold mb-2 text-amber-300">年次推移テーブル</h2>
+  <div class="overflow-auto max-h-96 border border-slate-700 rounded">
+    <table class="w-full text-xs font-mono">
+      <thead class="bg-slate-800 sticky top-0">
+        <tr><th class="px-2 py-1 text-left">年</th><th class="px-2 py-1 text-right">元本累計</th><th class="px-2 py-1 text-right">利息累計</th><th class="px-2 py-1 text-right">資産合計</th></tr>
+      </thead>
+      <tbody id="table-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="px-4 py-2">
+  <h2 class="text-base font-semibold mb-2 text-amber-300">履歴 (最大 20 件)</h2>
+  <div id="history-list" class="space-y-1 max-h-48 overflow-auto"></div>
+  <button type="button" id="btn-clear-history" class="mt-2 px-3 py-1 bg-rose-800 hover:bg-rose-700 rounded text-xs" aria-label="履歴クリア">履歴クリア</button>
+</section>
+
+<div id="toast" class="fixed bottom-4 right-4 bg-amber-700 px-4 py-2 rounded shadow-lg text-sm opacity-0 transition-opacity pointer-events-none">通知</div>
+
+<footer class="px-6 py-3 text-xs text-slate-500 border-t border-slate-700 mt-4">
+  静的 SPA・Tailwind CDN のみ・外部送信ゼロ・娯楽/概算用途
+</footer>
+
+<script>
+'use strict';
+const STORAGE_KEY = 'app684-history';
+const DRAFT_KEY = 'app684-draft';
+const MAX_HISTORY = 20;
+const el = (id) => document.getElementById(id);
+
+function fmt(n) { return Math.round(n).toLocaleString('ja-JP') + ' 円'; }
+
+function showToast(msg) {
+  const t = el('toast'); t.textContent = msg; t.style.opacity = '1';
+  setTimeout(() => { t.style.opacity = '0'; }, 1500);
+}
+
+let lastResult = null;
+
+function calc() {
+  const pv = parseFloat(el('pv').value) || 0;
+  const rate = (parseFloat(el('rate').value) || 0) / 100;
+  const years = Math.min(50, Math.max(1, parseInt(el('years').value) || 1));
+  const pmt = parseFloat(el('pmt').value) || 0;
+
+  const rows = [];
+  const rMonthly = rate / 12;
+  let balance = pv;
+  let totalContrib = pv;
+  for (let y = 1; y <= years; y++) {
+    // 1 年分: 各月末に積立 + 月複利
+    for (let m = 0; m < 12; m++) {
+      balance = balance * (1 + rMonthly) + pmt;
+      totalContrib += pmt;
+    }
+    const interest = balance - totalContrib;
+    rows.push({ year: y, contrib: totalContrib, interest, total: balance });
+  }
+  lastResult = { pv, rate: rate * 100, years, pmt, rows };
+  renderResult();
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ pv, rate: rate * 100, years, pmt })); } catch (e) {}
+}
+
+function renderResult() {
+  if (!lastResult) return;
+  const last = lastResult.rows[lastResult.rows.length - 1];
+  const sum = el('summary');
+  sum.innerHTML = '';
+  const items = [
+    { label: '最終資産', val: fmt(last.total), color: 'text-amber-300' },
+    { label: '元本累計', val: fmt(last.contrib), color: 'text-slate-200' },
+    { label: '利息累計', val: fmt(last.interest), color: 'text-emerald-400' },
+    { label: '元本対比', val: (last.total / last.contrib * 100).toFixed(1) + ' %', color: 'text-sky-400' }
+  ];
+  items.forEach(it => {
+    const d = document.createElement('div');
+    d.className = 'bg-slate-900 p-3 rounded border border-slate-700';
+    d.innerHTML = `<div class="text-xs text-slate-400">${it.label}</div><div class="text-lg font-bold ${it.color}">${it.val}</div>`;
+    sum.appendChild(d);
+  });
+
+  // テーブル
+  const tb = el('table-body'); tb.innerHTML = '';
+  lastResult.rows.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    tr.className = i % 2 ? 'bg-slate-900' : 'bg-slate-800';
+    tr.innerHTML = `<td class="px-2 py-1">${r.year}</td>
+      <td class="px-2 py-1 text-right">${fmt(r.contrib)}</td>
+      <td class="px-2 py-1 text-right text-emerald-400">${fmt(r.interest)}</td>
+      <td class="px-2 py-1 text-right font-bold text-amber-300">${fmt(r.total)}</td>`;
+    tb.appendChild(tr);
+  });
+
+  drawChart();
+}
+
+function drawChart() {
+  const canvas = el('chart'); const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, W, H);
+  if (!lastResult) return;
+  const rows = lastResult.rows;
+  const max = Math.max(...rows.map(r => r.total));
+  const padL = 60, padR = 20, padT = 20, padB = 28;
+  const gw = W - padL - padR, gh = H - padT - padB;
+  const bw = gw / rows.length;
+
+  // grid
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1; ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (gh / 4) * i;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    const v = max * (1 - i / 4);
+    ctx.fillText(Math.round(v / 10000) + '万', 4, y + 3);
+  }
+
+  rows.forEach((r, i) => {
+    const x = padL + bw * i + 2;
+    const contribH = (r.contrib / max) * gh;
+    const totalH = (r.total / max) * gh;
+    // 利息部分（amber）
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(x, padT + gh - totalH, bw - 4, totalH - contribH);
+    // 元本部分（slate）
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(x, padT + gh - contribH, bw - 4, contribH);
+  });
+  // x labels (every few years)
+  ctx.fillStyle = '#cbd5e1';
+  const labelStep = Math.max(1, Math.ceil(rows.length / 10));
+  rows.forEach((r, i) => {
+    if (i % labelStep === 0 || i === rows.length - 1) {
+      const x = padL + bw * i + bw / 2;
+      ctx.fillText(r.year + 'y', x - 8, H - 8);
+    }
+  });
+  // 凡例
+  ctx.fillStyle = '#475569'; ctx.fillRect(W - 130, 6, 10, 10); ctx.fillStyle = '#cbd5e1'; ctx.fillText('元本', W - 115, 15);
+  ctx.fillStyle = '#fbbf24'; ctx.fillRect(W - 75, 6, 10, 10); ctx.fillStyle = '#cbd5e1'; ctx.fillText('利息', W - 60, 15);
+}
+
+function exportCsv() {
+  if (!lastResult) { showToast('先に計算してください'); return; }
+  const head = '年,元本累計,利息累計,資産合計\n';
+  const body = lastResult.rows.map(r => `${r.year},${Math.round(r.contrib)},${Math.round(r.interest)},${Math.round(r.total)}`).join('\n');
+  const blob = new Blob([head + body], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `compound-${lastResult.years}y.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  showToast('CSV ダウンロード');
+}
+
+function loadHistory() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { return []; } }
+function saveHistory(arr) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(arr.slice(0, MAX_HISTORY))); } catch (e) {} }
+function renderHistory() {
+  const list = loadHistory(); const wrap = el('history-list'); wrap.innerHTML = '';
+  if (list.length === 0) { wrap.innerHTML = '<p class="text-xs text-slate-500">履歴なし</p>'; return; }
+  list.forEach((h, i) => {
+    const div = document.createElement('div');
+    div.className = 'flex items-center gap-2 bg-slate-800 px-2 py-1 rounded text-xs';
+    const span = document.createElement('span');
+    span.className = 'flex-1 text-slate-300';
+    span.textContent = `[${h.t}] 元本${h.pv.toLocaleString()}円 利${h.rate}% ${h.years}年 月積立${h.pmt.toLocaleString()}円 → 最終${Math.round(h.total).toLocaleString()}円`;
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'px-2 py-0.5 bg-amber-700 hover:bg-amber-600 rounded';
+    btn.textContent = '読込'; btn.setAttribute('aria-label', `履歴 ${i + 1} 読込`);
+    btn.addEventListener('click', () => {
+      el('pv').value = h.pv; el('rate').value = h.rate; el('years').value = h.years; el('pmt').value = h.pmt;
+      calc(); showToast('読込');
+    });
+    div.append(span, btn); wrap.appendChild(div);
+  });
+}
+
+el('btn-calc').addEventListener('click', calc);
+el('btn-save').addEventListener('click', () => {
+  if (!lastResult) { showToast('先に計算'); return; }
+  const last = lastResult.rows[lastResult.rows.length - 1];
+  const item = { t: new Date().toLocaleString('ja-JP'), pv: lastResult.pv, rate: lastResult.rate, years: lastResult.years, pmt: lastResult.pmt, total: last.total };
+  const list = loadHistory(); list.unshift(item); saveHistory(list); renderHistory(); showToast('保存しました');
+});
+el('btn-csv').addEventListener('click', exportCsv);
+el('btn-clear-history').addEventListener('click', () => { if (confirm('履歴を削除？')) { saveHistory([]); renderHistory(); showToast('削除'); } });
+['pv', 'rate', 'years', 'pmt'].forEach(id => el(id).addEventListener('input', calc));
+
+// 復元
+try {
+  const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+  if (d) { el('pv').value = d.pv; el('rate').value = d.rate; el('years').value = d.years; el('pmt').value = d.pmt; }
+} catch (e) {}
+calc();
+renderHistory();
+</script>
+</body>
+</html>
